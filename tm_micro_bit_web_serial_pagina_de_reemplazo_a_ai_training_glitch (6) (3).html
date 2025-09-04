@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Reconocimiento de gestos con Teachable Machine</title>
+  <style>
+    body {
+      background: #000;
+      color: #fff;
+      text-align: center;
+      font-family: Arial, sans-serif;
+    }
+    .bar-container {
+      width: 250px;
+      height: 20px;
+      background: #333;
+      border-radius: 10px;
+      margin: 6px auto;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 0.2s ease-out, background 0.2s ease-out;
+    }
+    #bestClass {
+      font-size: 1.5em;
+      margin: 15px 0;
+      color: #00ff99;
+      font-weight: bold;
+    }
+    #controls {
+      margin: 15px 0;
+    }
+    canvas {
+      display: block;
+      margin: 10px auto;
+      border-radius: 10px;
+      width: 400px !important;
+      height: 400px !important;
+    }
+  </style>
+</head>
+<body>
+  <h2>Reconocimiento de gestos en la Web</h2>
+
+  <div id="controls">
+    <input type="text" id="modelURL" placeholder="Pega link de Teachable Machine">
+    <button id="loadModel">Cargar modelo</button>
+    <button id="start">Iniciar cámara</button>
+    <button id="stop">Detener cámara</button>
+  </div>
+
+  <div id="bestClass">Gesto detectado: -</div>
+  <div id="results"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@2.0.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+  <script>
+    let model, webcam, maxPredictions, classLabels;
+    let smoothProbs = {};
+    const SMOOTH_FACTOR = 0.7;
+    let animFrame;
+
+    document.getElementById("loadModel").onclick = async () => {
+      let url = document.getElementById("modelURL").value.trim();
+      if (url.includes("teachablemachine.withgoogle.com")) {
+        if (!url.endsWith("/")) url += "/";
+        url = url + "model.json";
+      }
+      if (!url.endsWith("model.json")) {
+        url = url + "model.json";
+      }
+      const metadataURL = url.replace("model.json", "metadata.json");
+      model = await tmImage.load(url, metadataURL);
+      maxPredictions = model.getTotalClasses();
+      classLabels = model.getClassLabels();
+      alert("Modelo cargado con " + maxPredictions + " clases.");
+
+      const resultsDiv = document.getElementById("results");
+      resultsDiv.innerHTML = "";
+      for (let i = 0; i < maxPredictions; i++) {
+        const cname = classLabels[i];
+        const container = document.createElement("div");
+        container.innerHTML = `<strong>${cname}</strong>`;
+
+        const bar = document.createElement("div");
+        bar.className = "bar-container";
+        const fill = document.createElement("div");
+        fill.className = "bar-fill";
+        fill.id = "bar-" + i;
+        bar.appendChild(fill);
+        container.appendChild(bar);
+        resultsDiv.appendChild(container);
+
+        smoothProbs[cname] = 0;
+      }
+    };
+
+    document.getElementById("start").onclick = async () => {
+      const flip = true;
+      webcam = new tmImage.Webcam(400, 400, flip);
+      await webcam.setup();
+      await webcam.play();
+      animFrame = window.requestAnimationFrame(loop);
+      document.body.appendChild(webcam.canvas);
+    };
+
+    document.getElementById("stop").onclick = () => {
+      if (webcam) {
+        webcam.stop();
+        if (webcam.canvas && webcam.canvas.parentNode) {
+          webcam.canvas.parentNode.removeChild(webcam.canvas);
+        }
+      }
+      if (animFrame) {
+        cancelAnimationFrame(animFrame);
+      }
+    };
+
+    async function loop() {
+      webcam.update();
+      await predict();
+      animFrame = window.requestAnimationFrame(loop);
+    }
+
+    async function predict() {
+      const prediction = await model.predict(webcam.canvas);
+      let bestClass = "";
+      let bestProb = 0;
+
+      for (let i = 0; i < prediction.length; i++) {
+        let cname = prediction[i].className;
+        let p = prediction[i].probability;
+
+        smoothProbs[cname] = SMOOTH_FACTOR * p + (1 - SMOOTH_FACTOR) * smoothProbs[cname];
+
+        const fill = document.getElementById("bar-" + i);
+        if (fill) {
+          fill.style.width = (smoothProbs[cname] * 100).toFixed(1) + "%";
+          fill.style.background = getColorForConfidence(smoothProbs[cname]);
+        }
+
+        if (smoothProbs[cname] > bestProb) {
+          bestProb = smoothProbs[cname];
+          bestClass = cname;
+        }
+      }
+
+      document.getElementById("bestClass").innerText = "Gesto detectado: " + bestClass;
+    }
+
+    function getColorForConfidence(prob) {
+      if (prob < 0.3) return "#ff4444";   // rojo
+      if (prob < 0.6) return "#ffbb33";   // amarillo
+      return "#00C851";                   // verde
+    }
+  </script>
+</body>
+</html>
